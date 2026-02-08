@@ -50,12 +50,25 @@ class WebRTCEngineImpl @Inject constructor(
         private const val ICE_GATHERING_TIMEOUT_MS = 10_000L // 10 seconds
         private const val CLEANUP_INTERVAL_MS = 60_000L // 1 minute
         
+        // TODO: Replace with your laptop's IP address (run start.ps1 to see it)
+        private const val SELF_HOSTED_TURN_IP = "192.168.1.37"  // Updated with detected local IP
+        
         private val ICE_SERVERS = listOf(
             // STUN servers (for NAT traversal discovery)
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
             PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80").createIceServer(),
             
-            // Production TURN servers from user's Metered account
+            // Self-hosted TURN server (PRIMARY - no size limits, faster!)
+            PeerConnection.IceServer.builder("turn:$SELF_HOSTED_TURN_IP:3478")
+                .setUsername("voiddrop")
+                .setPassword("voiddrop123")
+                .createIceServer(),
+            PeerConnection.IceServer.builder("turn:$SELF_HOSTED_TURN_IP:3478?transport=tcp")
+                .setUsername("voiddrop")
+                .setPassword("voiddrop123")
+                .createIceServer(),
+            
+            // Metered TURN servers (FALLBACK - for when self-hosted is unavailable)
             PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80")
                 .setUsername("c274f1dde41df1c235d77e48")
                 .setPassword("JGwabarIhQA7dscX")
