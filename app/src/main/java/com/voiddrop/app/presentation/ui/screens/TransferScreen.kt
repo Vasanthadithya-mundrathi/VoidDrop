@@ -168,12 +168,24 @@ fun TransferItem(
             .padding(16.dp)
     ) {
         Column {
-            Text(transfer.fileName, color = Color.White, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(transfer.fileName, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(
+                    "${transfer.progressPercentage.toInt()}%",
+                    color = Color.Cyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = transfer.progressPercentage / 100f,
                 modifier = Modifier.fillMaxWidth(),
-                color = Color.White,
+                color = Color.Cyan,
                 trackColor = Color.DarkGray
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -184,7 +196,7 @@ fun TransferItem(
                     fontSize = 12.sp
                 )
                 Text(
-                    "Speed: TBD", // Calculate speed if available
+                    "Speed: TBD",
                     color = Color.Gray,
                     fontSize = 12.sp
                 )

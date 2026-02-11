@@ -44,6 +44,12 @@ abstract class DataModule {
         fileSystemManagerImpl: FileSystemManagerImpl
     ): FileSystemManager
 
+    @Binds
+    @Singleton
+    abstract fun bindAppSettingsRepository(
+        appSettingsRepositoryImpl: com.voiddrop.app.data.repository.AppSettingsRepositoryImpl
+    ): com.voiddrop.app.domain.repository.AppSettingsRepository
+
 
 
     @Binds

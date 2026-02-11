@@ -1,0 +1,30 @@
+version: '3.8'
+
+services:
+  coturn:
+    build: .
+    container_name: voiddrop-turn
+    restart: unless-stopped
+
+    # Host network mode doesn't work well on Windows Docker Desktop
+    # Switching to bridge mode with explicit port mapping
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "5349:5349/udp"
+      - "5349:5349/tcp"
+      - "49152-49200:49152-49200/udp"
+
+    volumes:
+      - ./turnserver.conf:/etc/turnserver.conf:ro
+
+    environment:
+      - TZ=Asia/Kolkata
+
+    # Resource limits for stability
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 128M
