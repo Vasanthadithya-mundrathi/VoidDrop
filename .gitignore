@@ -42,3 +42,5 @@ secrets.xml
 # Cloudflared binaries
 cloudflared.exe
 cloudflared.msi
+
+_old_turn-server/
