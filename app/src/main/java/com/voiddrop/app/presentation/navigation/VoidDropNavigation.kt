@@ -9,6 +9,7 @@ import com.voiddrop.app.presentation.ui.screens.ChatScreen
 import com.voiddrop.app.presentation.ui.screens.FileListScreen
 import com.voiddrop.app.presentation.ui.screens.HomeScreen
 import com.voiddrop.app.presentation.ui.screens.PairingScreen
+import com.voiddrop.app.presentation.ui.screens.SettingsScreen
 
 /**
  * Navigation routes for VoidDrop app screens
@@ -20,6 +21,7 @@ sealed class VoidDropRoute(val route: String) {
         fun createRoute(peerId: String) = "chat/$peerId"
     }
     object FileList : VoidDropRoute("file_list")
+    object Settings : VoidDropRoute("settings")
 }
 
 /**
@@ -43,6 +45,17 @@ fun VoidDropNavigation(
                 },
                 onNavigateToChat = { peerId ->
                     navController.navigate(VoidDropRoute.Chat.createRoute(peerId))
+                },
+                onNavigateToSettings = {
+                    navController.navigate(VoidDropRoute.Settings.route)
+                }
+            )
+        }
+        
+        composable(VoidDropRoute.Settings.route) {
+            SettingsScreen(
+                onNavigateBack = {
+                    navController.popBackStack()
                 }
             )
         }

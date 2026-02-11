@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.*
+import kotlinx.coroutines.flow.first
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -38,7 +39,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class WebRTCEngineImpl @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val appSettingsRepository: com.voiddrop.app.domain.repository.AppSettingsRepository
 ) : WebRTCEngine {
     
     companion object {
@@ -50,42 +52,41 @@ class WebRTCEngineImpl @Inject constructor(
         private const val ICE_GATHERING_TIMEOUT_MS = 10_000L // 10 seconds
         private const val CLEANUP_INTERVAL_MS = 60_000L // 1 minute
         
-        // TODO: Replace with your laptop's IP address (run start.ps1 to see it)
-        private const val SELF_HOSTED_TURN_IP = "192.168.1.37"  // Updated with detected local IP
-        
-        private val ICE_SERVERS = listOf(
-            // STUN servers (for NAT traversal discovery)
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80").createIceServer(),
-            
-            // Self-hosted TURN server (PRIMARY - no size limits, faster!)
-            PeerConnection.IceServer.builder("turn:$SELF_HOSTED_TURN_IP:3478")
-                .setUsername("voiddrop")
-                .setPassword("voiddrop123")
-                .createIceServer(),
-            PeerConnection.IceServer.builder("turn:$SELF_HOSTED_TURN_IP:3478?transport=tcp")
-                .setUsername("voiddrop")
-                .setPassword("voiddrop123")
-                .createIceServer(),
-            
-            // Metered TURN servers (FALLBACK - for when self-hosted is unavailable)
-            PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer(),
-            PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80?transport=tcp")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer(),
-            PeerConnection.IceServer.builder("turn:global.relay.metered.ca:443")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer(),
-            PeerConnection.IceServer.builder("turns:global.relay.metered.ca:443?transport=tcp")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer()
-        )
+        private fun getIceServers(turnIp: String): List<PeerConnection.IceServer> {
+            return listOf(
+                // STUN servers (for NAT traversal discovery)
+                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+                PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80").createIceServer(),
+                
+                // Self-hosted TURN server (PRIMARY - no size limits, faster!)
+                PeerConnection.IceServer.builder("turn:$turnIp:3478")
+                    .setUsername("voiddrop")
+                    .setPassword("voiddrop123")
+                    .createIceServer(),
+                PeerConnection.IceServer.builder("turn:$turnIp:3478?transport=tcp")
+                    .setUsername("voiddrop")
+                    .setPassword("voiddrop123")
+                    .createIceServer(),
+                
+                // Metered TURN servers (FALLBACK - for when self-hosted is unavailable)
+                PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80")
+                    .setUsername("c274f1dde41df1c235d77e48")
+                    .setPassword("JGwabarIhQA7dscX")
+                    .createIceServer(),
+                PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80?transport=tcp")
+                    .setUsername("c274f1dde41df1c235d77e48")
+                    .setPassword("JGwabarIhQA7dscX")
+                    .createIceServer(),
+                PeerConnection.IceServer.builder("turn:global.relay.metered.ca:443")
+                    .setUsername("c274f1dde41df1c235d77e48")
+                    .setPassword("JGwabarIhQA7dscX")
+                    .createIceServer(),
+                PeerConnection.IceServer.builder("turns:global.relay.metered.ca:443?transport=tcp")
+                    .setUsername("c274f1dde41df1c235d77e48")
+                    .setPassword("JGwabarIhQA7dscX")
+                    .createIceServer()
+            )
+        }
     }
     
     private var peerConnectionFactory: PeerConnectionFactory? = null
@@ -223,7 +224,10 @@ class WebRTCEngineImpl @Inject constructor(
                     return Result.failure(IllegalStateException("Maximum concurrent connections reached"))
                 }
                 
-                val rtcConfig = PeerConnection.RTCConfiguration(ICE_SERVERS).apply {
+                val turnIp = appSettingsRepository.getTurnServerIp().first()
+                val iceServers = getIceServers(turnIp)
+                
+                val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
                     bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
                     rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
                     tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
@@ -503,8 +507,17 @@ class WebRTCEngineImpl @Inject constructor(
                 return Result.failure(IllegalStateException("Data channel not open for peer: $peerId"))
             }
 
-            // Implement Backpressure: Wait if buffer is too full (> 1MB)
-            waitWhileBufferFull(peerId, dataChannel)
+            // ✅ FIXED: Replace unreliable callback-based backpressure with simple polling
+            // Wait max 5 seconds for buffer to drain, then send anyway
+            var retries = 0
+            val maxRetries = 50 // 50 * 100ms = 5 seconds
+            while (dataChannel.bufferedAmount() > 500_000L && retries < maxRetries) {
+                delay(100) // Check every 100ms instead of waiting for unreliable callback
+                retries++
+            }
+            if (retries >= maxRetries) {
+                Log.w(TAG, "Buffer full timeout for $peerId after $maxRetries attempts, sending anyway")
+            }
             
             // Protocol: [TypeByte][Payload]
             val buffer = ByteBuffer.allocate(1 + data.size)
@@ -527,21 +540,10 @@ class WebRTCEngineImpl @Inject constructor(
         }
     }
 
-    private suspend fun waitWhileBufferFull(peerId: String, dataChannel: DataChannel) {
-        val bufferThreshold = 1024 * 1024L // 1MB
-        while (dataChannel.bufferedAmount() > bufferThreshold) {
-            val currentAmount = dataChannel.bufferedAmount()
-            Log.d(TAG, "Backpressure: Buffer full for $peerId ($currentAmount bytes), waiting...")
-            val notification = bufferedAmountNotifications.getOrPut(peerId) { Channel(Channel.CONFLATED) }
-            
-            // Wait for a notification that the buffer has changed
-            withTimeoutOrNull(1000) { // Reduced timeout for more frequent re-checks
-                notification.receive()
-            }
-            
-            if (dataChannel.state() != DataChannel.State.OPEN) break
-        }
-    }
+
+    // ✅ REMOVED: This function was causing transfers to hang at ~43%
+    // The callback-based backpressure mechanism was unreliable with TURN relay
+    // Replaced with simple polling mechanism in sendData() method
     
     override fun receiveData(): Flow<DataMessage> {
         return dataMessageFlow

@@ -88,17 +88,42 @@ fun ChatScreen(
         if (transfers.isNotEmpty()) {
              val activeCount = transfers.count { it.status == TransferStatus.IN_PROGRESS }
              if (activeCount > 0) {
-                 Surface(
-                     color = Color.DarkGray,
-                     modifier = Modifier.fillMaxWidth().padding(8.dp),
-                     shape = RoundedCornerShape(8.dp)
-                 ) {
-                     Text(
-                         "Transfers in progress: $activeCount", 
-                         color = Color.White, 
-                         modifier = Modifier.padding(8.dp),
-                         fontSize = 12.sp
-                     )
+                 transfers.forEach { transfer ->
+                     if (transfer.status == TransferStatus.IN_PROGRESS) {
+                         Surface(
+                             color = Color.DarkGray,
+                             modifier = Modifier.fillMaxWidth().padding(8.dp),
+                             shape = RoundedCornerShape(8.dp)
+                         ) {
+                             Column(modifier = Modifier.padding(12.dp)) {
+                                 Row(
+                                     modifier = Modifier.fillMaxWidth(),
+                                     horizontalArrangement = Arrangement.SpaceBetween,
+                                     verticalAlignment = Alignment.CenterVertically
+                                 ) {
+                                     Text(
+                                         "Transferring: ${transfer.fileName}",
+                                         color = Color.White,
+                                         fontSize = 12.sp,
+                                         modifier = Modifier.weight(1f)
+                                     )
+                                     Text(
+                                         "${transfer.progressPercentage.toInt()}%",
+                                         color = Color.Cyan,
+                                         fontWeight = FontWeight.Bold,
+                                         fontSize = 12.sp
+                                     )
+                                 }
+                                 Spacer(modifier = Modifier.height(4.dp))
+                                 LinearProgressIndicator(
+                                     progress = transfer.progressPercentage / 100f,
+                                     modifier = Modifier.fillMaxWidth(),
+                                     color = Color.Cyan,
+                                     trackColor = Color.Gray
+                                 )
+                             }
+                         }
+                     }
                  }
              }
         }

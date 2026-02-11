@@ -39,3 +39,6 @@ secrets.xml
 .idea/dictionaries
 .idea/libraries
 .idea/caches
+# Cloudflared binaries
+cloudflared.exe
+cloudflared.msi
