@@ -38,6 +38,7 @@ import java.io.File
 fun ChatScreen(
     peerId: String,
     onNavigateBack: () -> Unit,
+    onNavigateToPreview: (String) -> Unit = {},
     connectionViewModel: ConnectionViewModel = hiltViewModel(),
     transferViewModel: TransferViewModel = hiltViewModel()
 ) {
@@ -116,7 +117,12 @@ fun ChatScreen(
             // For now, listing transfers at the bottom or intermixed is hard without unified model.
             // We just show Chat History (Text).
             items(chatHistory) { msg ->
-                ChatBubble(msg, isMe = msg.senderId == "me")
+                ChatBubble(
+                    message = msg, 
+                    isMe = msg.senderId == "me",
+                    onPreview = { msg.fileUri?.let { onNavigateToPreview(it) } },
+                    onDownload = { msg.fileUri?.let { transferViewModel.downloadFile(it, msg.fileName ?: "file") } }
+                )
             }
             
             // Show completed transfers as "File Sent/Received" bubbles?
@@ -168,24 +174,86 @@ fun ChatScreen(
 }
 
 @Composable
-fun ChatBubble(message: ChatMessage, isMe: Boolean) {
+fun ChatBubble(
+    message: ChatMessage, 
+    isMe: Boolean,
+    onPreview: () -> Unit = {},
+    onDownload: () -> Unit = {}
+) {
     val align = if (isMe) Alignment.End else Alignment.Start
-    val color = if (isMe) Color.Blue else Color.DarkGray
+    val color = if (isMe) Color(0xFF1565C0) else Color(0xFF212121)
     
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalAlignment = align
     ) {
         Surface(
             color = color,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.widthIn(max = 280.dp)
+            shape = RoundedCornerShape(
+                topStart = 16.dp, 
+                topEnd = 16.dp, 
+                bottomStart = if (isMe) 16.dp else 4.dp, 
+                bottomEnd = if (isMe) 4.dp else 16.dp
+            ),
+            modifier = Modifier.widthIn(max = 300.dp)
         ) {
-            Text(
-                text = message.content,
-                color = Color.White,
-                modifier = Modifier.padding(12.dp)
-            )
+            Column(modifier = Modifier.padding(12.dp)) {
+                if (message.type == ChatMessageType.FILE) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(24.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = message.fileName ?: "Internal File",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            val sizeDisplay = message.fileSize?.let { 
+                                if (it > 1024 * 1024) "${it / (1024 * 1024)} MB" else "${it / 1024} KB" 
+                            } ?: "Size Unknown"
+                            Text(text = sizeDisplay, color = Color.Gray, fontSize = 10.sp)
+                        }
+                    }
+                    
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onPreview,
+                            modifier = Modifier.weight(1f).height(32.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                        ) {
+                            Text("PREVIEW", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
+                        
+                        OutlinedButton(
+                            onClick = onDownload,
+                            modifier = Modifier.weight(1f).height(32.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                        ) {
+                            Text("DOWNLOAD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = message.content,
+                        color = Color.White,
+                        modifier = Modifier
+                    )
+                }
+                
+                Text(
+                    text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(message.timestamp)),
+                    color = Color.Gray,
+                    fontSize = 9.sp,
+                    modifier = Modifier.align(Alignment.End).padding(top = 4.dp)
+                )
+            }
         }
     }
 }

@@ -14,7 +14,8 @@ data class TransferProgress(
     val transferredBytes: Long,
     val status: TransferStatus,
     val fileUri: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val peerId: String? = null
 ) : Parcelable {
     
     /**

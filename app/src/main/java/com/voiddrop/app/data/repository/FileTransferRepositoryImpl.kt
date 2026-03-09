@@ -47,6 +47,7 @@ class FileTransferRepositoryImpl @Inject constructor(
     private val receivingStates = ConcurrentHashMap<String, ReceivingState>()
     private val completedTransfers = ConcurrentHashMap<String, TransferProgress>()
     private val _activeTransfers = MutableStateFlow<List<TransferProgress>>(emptyList())
+    private val _transferCompletedEvent = MutableSharedFlow<TransferProgress>(extraBufferCapacity = 16)
     private var throttleJob: Job? = null
     
     private data class ReceivingState(
@@ -104,7 +105,8 @@ class FileTransferRepositoryImpl @Inject constructor(
             fileName = "Initializing...",
             totalBytes = 0,
             transferredBytes = 0,
-            status = TransferStatus.PENDING
+            status = TransferStatus.PENDING,
+            peerId = peerId
         )
         
         val progressFlow = MutableStateFlow(initialProgress)
@@ -163,23 +165,34 @@ class FileTransferRepositoryImpl @Inject constructor(
             encodedKey = Base64.encodeToString(cryptoManager.keyToBytes(key), Base64.NO_WRAP)
         )
         val headerJson = gson.toJson(header)
-        webRTCEngine.sendData(headerJson.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_HEADER)
+        webRTCEngine.sendData(headerJson.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_HEADER).getOrThrow()
 
         // 2. Stream & Send Chunks
         var bytesSent = 0L
         fileSystemManager.readFile(uri).collect { chunk ->
             val encryptedChunk = cryptoManager.encrypt(chunk, key)
-            webRTCEngine.sendData(encryptedChunk, peerId, MessageType.FILE_CHUNK)
+            webRTCEngine.sendData(encryptedChunk, peerId, MessageType.FILE_CHUNK).getOrThrow()
             
             bytesSent += chunk.size
-            progressFlow.value = progressFlow.value.copy(
+            val updatedProgress = progressFlow.value.copy(
                 transferredBytes = bytesSent
             )
+            progressFlow.value = updatedProgress
             throttleUpdateActiveTransfersList()
         }
 
         // 3. Send Complete
-        webRTCEngine.sendData(fileId.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_COMPLETE)
+        webRTCEngine.sendData(fileId.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_COMPLETE).getOrThrow()
+        
+        // Finalize state and notify listeners for Chat sync
+        val finalProgress = progressFlow.value.copy(
+            status = TransferStatus.COMPLETED,
+            transferredBytes = fileInfo.size,
+            fileUri = uri.toString() // Local sender has the URI
+        )
+        progressFlow.value = finalProgress
+        _transferCompletedEvent.tryEmit(finalProgress)
+        
         updateActiveTransfersList() // Immediate update on finish
     }
 
@@ -205,9 +218,11 @@ class FileTransferRepositoryImpl @Inject constructor(
                             totalBytes = header.size,
                             transferredBytes = header.size,
                             status = TransferStatus.COMPLETED,
-                            fileUri = uri.toString()
+                            fileUri = uri.toString(),
+                            peerId = peerId
                         )
                         completedTransfers[header.fileId] = completedProgress
+                        _transferCompletedEvent.tryEmit(completedProgress)
                         updateActiveTransfersList()
                     }
                     .onFailure { e ->
@@ -312,6 +327,8 @@ class FileTransferRepositoryImpl @Inject constructor(
     override fun getTransferHistory(): Flow<List<TransferRecord>> {
         return flowOf(emptyList())
     }
+
+    override fun onTransferCompleted(): Flow<TransferProgress> = _transferCompletedEvent.asSharedFlow()
     
     override suspend fun cancelTransfer(transferId: String) {
         sendingTransfers.remove(transferId)

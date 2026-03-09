@@ -38,6 +38,7 @@ import com.voiddrop.app.presentation.ui.theme.VoidDropTheme
 fun TransferScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateToHome: () -> Unit = {},
+    onNavigateToPreview: (String) -> Unit = {},
     viewModel: com.voiddrop.app.presentation.viewmodel.TransferViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 ) {
     val transfers by viewModel.transfers.collectAsState()
@@ -145,7 +146,12 @@ fun TransferScreen(
                             TransferItem(
                                 transfer = transfer, 
                                 onCancel = { viewModel.cancelTransfer(transfer.transferId) },
-                                onOpen = { transfer.fileUri?.let { viewModel.openFile(it) } }
+                                onPreview = { transfer.fileUri?.let { onNavigateToPreview(it) } },
+                                onDownload = { 
+                                    transfer.fileUri?.let { uri -> 
+                                        viewModel.downloadFile(uri, transfer.fileName) 
+                                    } 
+                                }
                             )
                         }
                     }
@@ -159,7 +165,8 @@ fun TransferScreen(
 fun TransferItem(
     transfer: com.voiddrop.app.domain.model.TransferProgress, 
     onCancel: () -> Unit,
-    onOpen: () -> Unit
+    onPreview: () -> Unit,
+    onDownload: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -192,12 +199,26 @@ fun TransferItem(
 
             if (transfer.status == com.voiddrop.app.domain.model.TransferStatus.COMPLETED && transfer.fileUri != null) {
                 Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = onOpen,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("OPEN FILE", color = Color.Black, fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = onPreview,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White)
+                    ) {
+                        Text("PREVIEW IN VOID", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    }
+                    
+                    OutlinedButton(
+                        onClick = onDownload,
+                        modifier = Modifier.weight(1f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                    ) {
+                        Text("DOWNLOAD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    }
                 }
             } else if (transfer.status == com.voiddrop.app.domain.model.TransferStatus.IN_PROGRESS || transfer.status == com.voiddrop.app.domain.model.TransferStatus.PENDING) {
                  Spacer(modifier = Modifier.height(16.dp))

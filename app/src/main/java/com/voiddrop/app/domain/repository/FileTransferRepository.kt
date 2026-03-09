@@ -34,4 +34,9 @@ interface FileTransferRepository {
      * Get the current active transfers.
      */
     fun getActiveTransfers(): Flow<List<TransferProgress>>
+
+    /**
+     * Get a flow of completed transfers (receiver side).
+     */
+    fun onTransferCompleted(): Flow<TransferProgress>
 }

@@ -1,5 +1,6 @@
 package com.voiddrop.app.presentation.navigation
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -20,6 +21,9 @@ sealed class VoidDropRoute(val route: String) {
         fun createRoute(peerId: String) = "chat/$peerId"
     }
     object FileList : VoidDropRoute("file_list")
+    object Preview : VoidDropRoute("preview/{uri}") {
+        fun createRoute(uri: String) = "preview/${Uri.encode(uri)}"
+    }
 }
 
 /**
@@ -43,6 +47,9 @@ fun VoidDropNavigation(
                 },
                 onNavigateToChat = { peerId ->
                     navController.navigate(VoidDropRoute.Chat.createRoute(peerId))
+                },
+                onNavigateToTheVoid = {
+                    navController.navigate(VoidDropRoute.FileList.route)
                 }
             )
         }
@@ -68,12 +75,28 @@ fun VoidDropNavigation(
                 peerId = peerId,
                 onNavigateBack = {
                     navController.navigateUp()
+                },
+                onNavigateToPreview = { uri ->
+                    navController.navigate(VoidDropRoute.Preview.createRoute(uri))
                 }
             )
         }
         
         composable(VoidDropRoute.FileList.route) {
             FileListScreen(
+                onNavigateBack = {
+                    navController.popBackStack()
+                },
+                onNavigateToPreview = { uri ->
+                    navController.navigate(VoidDropRoute.Preview.createRoute(uri))
+                }
+            )
+        }
+
+        composable(VoidDropRoute.Preview.route) { backStackEntry ->
+            val uri = backStackEntry.arguments?.getString("uri") ?: return@composable
+            com.voiddrop.app.presentation.ui.screens.FilePreviewScreen(
+                fileUri = Uri.decode(uri),
                 onNavigateBack = {
                     navController.popBackStack()
                 }

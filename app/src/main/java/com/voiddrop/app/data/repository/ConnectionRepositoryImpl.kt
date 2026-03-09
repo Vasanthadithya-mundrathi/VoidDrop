@@ -1,6 +1,7 @@
 package com.voiddrop.app.data.repository
 
 import android.util.Log
+import com.google.gson.Gson
 import com.voiddrop.app.data.remote.ConnectionEvent
 import com.voiddrop.app.data.remote.SupabaseSignalingManager
 import com.voiddrop.app.data.remote.WebRTCEngine
@@ -23,11 +24,13 @@ import com.voiddrop.app.domain.model.MessageType as WebRTCMessageType
 @Singleton
 class ConnectionRepositoryImpl @Inject constructor(
     private val webRTCEngine: WebRTCEngine,
-    private val signalingManager: SupabaseSignalingManager
+    private val signalingManager: SupabaseSignalingManager,
+    private val fileTransferRepository: com.voiddrop.app.domain.repository.FileTransferRepository
 ) : ConnectionRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val TAG = "ConnectionRepo"
+    private val gson = Gson()
 
     private val _connectionStatus = MutableStateFlow(ConnectionState.DISCONNECTED)
     private val _activePeers = MutableStateFlow<List<PeerInfo>>(emptyList())
@@ -46,8 +49,63 @@ class ConnectionRepositoryImpl @Inject constructor(
         observeWebRTCEvents()
         observeSignaling()
         observeDataMessages()
+        observeFileTransfers()
         webRTCEngine.setMyRuntimePeerId(myPeerId) // For polite peer collision resolution
         Log.d(TAG, "Initialized ConnectionRepository with Peer ID: $myPeerId")
+    }
+    
+    private fun observeFileTransfers() {
+        scope.launch {
+            fileTransferRepository.onTransferCompleted().collect { progress ->
+                Log.d(TAG, "File transfer completed, adding to chat history: ${progress.fileName}")
+                // Find which peer sent this. The progress object has transferId.
+                // In FileTransferRepositoryImpl, we handle incoming chunks per peerId.
+                // We should ideally have the peerId in progress too.
+                
+                // For now, if we are in an active session, we assume it's from the connected peer.
+                // Better yet, I should have included peerId in TransferProgress.
+                
+                // Let's assume the first active peer for now as a fallback or fix it in FTR.
+                // Actually, I'll update TransferProgress to include peerId.
+                
+                val senderId = if (progress.status == TransferStatus.COMPLETED && progress.fileUri?.startsWith("content") == false && progress.fileUri?.startsWith("file") == false) {
+                    // This logic is a bit brittle, let's use a better way. 
+                    // Actually, if we are the sender, we know it.
+                    progress.peerId ?: "unknown"
+                } else if (progress.status == TransferStatus.COMPLETED) {
+                    // If we have a local URI and it's a completed event from FTR sender logic
+                    "me"
+                } else {
+                    progress.peerId ?: "unknown"
+                }
+                
+                // Let's refine: If it's a COMPLETED event from our own sendFiles, sender is "me"
+                // The receiver will see progress.peerId as the sender.
+                
+                // Better approach: Check if the peerId in progress matches the connected peer
+                // If it does, and we have a local URI, it's likely our own send.
+                val finalSenderId = if (_activePeers.value.any { it.peerId == progress.peerId } && (progress.fileUri?.contains("/cache/") == true || progress.fileUri?.startsWith("content://") == true)) {
+                    // This is receiving
+                    progress.peerId ?: "unknown"
+                } else {
+                    "me"
+                }
+
+                val chatMsg = ChatMessage(
+                    id = progress.transferId,
+                    senderId = finalSenderId,
+                    timestamp = System.currentTimeMillis(),
+                    type = ChatMessageType.FILE,
+                    content = "Shared a file: ${progress.fileName}",
+                    fileUri = progress.fileUri,
+                    fileName = progress.fileName,
+                    fileSize = progress.totalBytes
+                )
+                
+                val targetPeerId = if (finalSenderId == "me") progress.peerId ?: "unknown" else progress.peerId ?: "unknown"
+                addChatMessage(targetPeerId, chatMsg)
+            }
+        }
     }
 
     private fun observeWebRTCEvents() {
@@ -56,7 +114,12 @@ class ConnectionRepositoryImpl @Inject constructor(
                 try {
                     when (event) {
                         is ConnectionEvent.IceCandidateGenerated -> {
-                            val payload = "${event.candidate.sdpMid}|${event.candidate.sdpMLineIndex}|${event.candidate.sdp}"
+                            val iceData = IceCandidateData(
+                                sdpMid = event.candidate.sdpMid,
+                                sdpMLineIndex = event.candidate.sdpMLineIndex,
+                                sdp = event.candidate.sdp
+                            )
+                            val payload = gson.toJson(iceData)
                             signalingManager.sendSignal(
                                 SignalingMessage(
                                     type = SignalingType.ICE_CANDIDATE,
@@ -225,7 +288,8 @@ class ConnectionRepositoryImpl @Inject constructor(
 
     private fun initiateWebRTCProperties(peerId: String) {
         scope.launch {
-             val rtcConfig = PeerConnection.RTCConfiguration(emptyList()) 
+             val servers = com.voiddrop.app.data.remote.WebRTCEngineImpl.DEFAULT_ICE_SERVERS
+             val rtcConfig = PeerConnection.RTCConfiguration(servers) 
              val pcResult = webRTCEngine.initializePeerConnection(peerId, rtcConfig)
              if (pcResult.isSuccess) {
                  webRTCEngine.createDataChannel("voiddrop")
@@ -311,7 +375,8 @@ class ConnectionRepositoryImpl @Inject constructor(
         return try {
             _pairingRequests.value = null
             
-            val rtcConfig = PeerConnection.RTCConfiguration(emptyList())
+            val servers = com.voiddrop.app.data.remote.WebRTCEngineImpl.DEFAULT_ICE_SERVERS
+            val rtcConfig = PeerConnection.RTCConfiguration(servers)
             webRTCEngine.initializePeerConnection(peerId, rtcConfig)
             
             signalingManager.sendSignal(

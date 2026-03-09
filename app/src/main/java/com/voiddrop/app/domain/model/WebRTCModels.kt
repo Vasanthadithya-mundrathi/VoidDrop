@@ -63,6 +63,16 @@ data class DataMessage(
 }
 
 /**
+ * Serializable version of WebRTC IceCandidate for signaling.
+ */
+@Serializable
+data class IceCandidateData(
+    val sdpMid: String?,
+    val sdpMLineIndex: Int,
+    val sdp: String
+)
+
+/**
  * Types of data messages.
  */
 enum class MessageType {

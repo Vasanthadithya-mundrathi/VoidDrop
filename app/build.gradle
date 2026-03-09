@@ -10,6 +10,10 @@ plugins {
 android {
     namespace 'com.voiddrop.app'
     compileSdk 34
+    
+    base {
+        archivesName = "voiddrop"
+    }
 
     defaultConfig {
         applicationId "com.voiddrop.app"
@@ -161,6 +165,9 @@ dependencies {
     // Debug tools
     debugImplementation 'androidx.compose.ui:ui-tooling'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
+
+    // Image Loading
+    implementation 'io.coil-kt:coil-compose:2.5.0'
 
     // Supabase
     implementation platform('io.github.jan-tennert.supabase:bom:2.1.3')

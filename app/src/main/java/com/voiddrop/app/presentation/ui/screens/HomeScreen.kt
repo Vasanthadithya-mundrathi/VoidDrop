@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.GetApp
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +37,7 @@ fun HomeScreen(
     onNavigateToSend: () -> Unit = {},
     onNavigateToReceive: () -> Unit = {},
     onNavigateToChat: (String) -> Unit = {},
+    onNavigateToTheVoid: () -> Unit = {},
     viewModel: ConnectionViewModel = hiltViewModel()
 ) {
     val sessions by viewModel.sessions.collectAsState(initial = emptyList())
@@ -48,15 +50,37 @@ fun HomeScreen(
             ModalDrawerSheet(
                 drawerContainerColor = Color(0xFF1E1E1E),
                 drawerContentColor = Color.White,
-                modifier = Modifier.fillMaxWidth(0.65f) // Reduced width
             ) {
+                Text(
+                    "VOIDDROP",
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black, letterSpacing = 2.sp),
+                    color = Color.White
+                )
+                
+                NavigationDrawerItem(
+                    label = { Text("THE VOID (CACHE)", fontWeight = FontWeight.Bold) },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onNavigateToTheVoid()
+                    },
+                    icon = { Icon(Icons.Default.Description, contentDescription = null, tint = Color.White) },
+                    colors = NavigationDrawerItemDefaults.colors(
+                        unselectedContainerColor = Color.Transparent,
+                        unselectedTextColor = Color.White
+                    ),
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                )
+
+                Divider(color = Color.Gray)
+                
                 Text(
                     "SESSIONS",
                     modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.Gray
                 )
-                Divider(color = Color.Gray)
                 
                 LazyColumn {
                     items(sessions) { session ->
@@ -238,7 +262,7 @@ fun HomeScreenContent(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Developed by Vasanthadithya",
+                text = "Developed by Vasanthadithya & Srinath Manda",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Normal

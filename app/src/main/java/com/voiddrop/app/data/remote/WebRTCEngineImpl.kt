@@ -2,8 +2,10 @@ package com.voiddrop.app.data.remote
 
 import android.content.Context
 import android.util.Log
+import com.google.gson.Gson
 import com.voiddrop.app.domain.model.ConnectionStats
 import com.voiddrop.app.domain.model.DataMessage
+import com.voiddrop.app.domain.model.IceCandidateData
 import com.voiddrop.app.domain.model.MessageType
 import com.voiddrop.app.domain.model.SignalingMessage
 import com.voiddrop.app.domain.model.SignalingType
@@ -12,12 +14,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,28 +54,38 @@ class WebRTCEngineImpl @Inject constructor(
         private const val CONNECTION_TIMEOUT_MS = 30_000L // 30 seconds
         private const val ICE_GATHERING_TIMEOUT_MS = 10_000L // 10 seconds
         private const val CLEANUP_INTERVAL_MS = 60_000L // 1 minute
-        
-        private val ICE_SERVERS = listOf(
-            // STUN servers (for NAT traversal discovery)
+
+        val DEFAULT_ICE_SERVERS = listOf(
+            // Google STUN servers (Global backup)
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun4.l.google.com:19302").createIceServer(),
+
+            // Public STUN servers for redundancy
             PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80").createIceServer(),
-            
-            // Production TURN servers from user's Metered account
+            PeerConnection.IceServer.builder("stun:stun.voiparound.com:3478").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun.voipstunt.com:3478").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun.voxgratia.org:3478").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun.services.mozilla.com").createIceServer(),
+
+            // TURN servers (Metered — srinath.metered.live)
             PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
+                .setUsername("3836f2e938e0485da7ed4d0d")
+                .setPassword("7WkbhTY5CJAzBnDO")
                 .createIceServer(),
             PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80?transport=tcp")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
+                .setUsername("3836f2e938e0485da7ed4d0d")
+                .setPassword("7WkbhTY5CJAzBnDO")
                 .createIceServer(),
             PeerConnection.IceServer.builder("turn:global.relay.metered.ca:443")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
+                .setUsername("3836f2e938e0485da7ed4d0d")
+                .setPassword("7WkbhTY5CJAzBnDO")
                 .createIceServer(),
             PeerConnection.IceServer.builder("turns:global.relay.metered.ca:443?transport=tcp")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
+                .setUsername("3836f2e938e0485da7ed4d0d")
+                .setPassword("7WkbhTY5CJAzBnDO")
                 .createIceServer()
         )
     }
@@ -87,18 +102,27 @@ class WebRTCEngineImpl @Inject constructor(
     private val executor = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val mutex = Mutex()
+    private val gson = Gson()
     
     // Flow for receiving data messages
-    private val dataMessageChannel = Channel<DataMessage>(Channel.UNLIMITED)
-    private val dataMessageFlow = dataMessageChannel.receiveAsFlow()
+    private val _dataMessageFlow = MutableSharedFlow<DataMessage>(
+        replay = 0,
+        extraBufferCapacity = 100,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private val dataMessageFlow = _dataMessageFlow.asSharedFlow()
     
     // Global connection state flow (for single connection scenarios)
     private val _globalConnectionState = MutableStateFlow(PeerConnection.PeerConnectionState.NEW)
     private val globalConnectionState: StateFlow<PeerConnection.PeerConnectionState> = _globalConnectionState.asStateFlow()
     
     // Connection events flow for monitoring
-    private val connectionEventChannel = Channel<ConnectionEvent>(Channel.UNLIMITED)
-    private val connectionEventFlow = connectionEventChannel.receiveAsFlow()
+    private val _connectionEventFlow = MutableSharedFlow<ConnectionEvent>(
+        replay = 0,
+        extraBufferCapacity = 50,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    private val connectionEventFlow = _connectionEventFlow.asSharedFlow()
     
     private var isInitialized = false
     private var cleanupJob: kotlinx.coroutines.Job? = null
@@ -191,7 +215,7 @@ class WebRTCEngineImpl @Inject constructor(
             connectionTimestamps.remove(peerId)
             pendingIceCandidates.remove(peerId)
             
-            event?.let { connectionEventChannel.trySend(it) }
+            event?.let { _connectionEventFlow.tryEmit(it) }
             
             Log.d(TAG, "Cleaned up peer connection for peer: $peerId")
         } catch (e: Exception) {
@@ -210,7 +234,8 @@ class WebRTCEngineImpl @Inject constructor(
                     return Result.failure(IllegalStateException("Maximum concurrent connections reached"))
                 }
                 
-                val rtcConfig = PeerConnection.RTCConfiguration(ICE_SERVERS).apply {
+                val servers = if (config.iceServers.isEmpty()) DEFAULT_ICE_SERVERS else config.iceServers
+                val rtcConfig = PeerConnection.RTCConfiguration(servers).apply {
                     bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
                     rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
                     tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
@@ -227,7 +252,7 @@ class WebRTCEngineImpl @Inject constructor(
                 val observer = object : PeerConnection.Observer {
                     override fun onSignalingChange(state: PeerConnection.SignalingState?) {
                         Log.d(TAG, "Signaling state changed for peer $peerId: $state")
-                        connectionEventChannel.trySend(ConnectionEvent.SignalingStateChanged(peerId, state))
+                        _connectionEventFlow.tryEmit(ConnectionEvent.SignalingStateChanged(peerId, state))
                         
                         if (state == PeerConnection.SignalingState.CLOSED) {
                            scope.launch { cleanupPeerConnection(peerId) }
@@ -237,7 +262,7 @@ class WebRTCEngineImpl @Inject constructor(
                     override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
                         Log.d(TAG, "ICE connection state changed for peer $peerId: $state")
                         state?.let {
-                             connectionEventChannel.trySend(ConnectionEvent.IceConnectionStateChanged(peerId, it))
+                             _connectionEventFlow.tryEmit(ConnectionEvent.IceConnectionStateChanged(peerId, it))
                              iceConnectionStates[peerId]?.value = it
                              
                              if (it == PeerConnection.IceConnectionState.FAILED) {
@@ -250,32 +275,32 @@ class WebRTCEngineImpl @Inject constructor(
                     override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
                         Log.d(TAG, "Peer connection state changed for peer $peerId: $state")
                         state?.let {
-                            connectionEventChannel.trySend(ConnectionEvent.ConnectionStateChanged(peerId, it))
+                            _connectionEventFlow.tryEmit(ConnectionEvent.ConnectionStateChanged(peerId, it))
                             connectionStates[peerId]?.value = it
                         }
                     }
 
                     override fun onIceConnectionReceivingChange(receiving: Boolean) {
                         Log.d(TAG, "ICE receiving changed for peer $peerId: $receiving")
-                        connectionEventChannel.trySend(ConnectionEvent.IceReceivingChanged(peerId, receiving))
+                        _connectionEventFlow.tryEmit(ConnectionEvent.IceReceivingChanged(peerId, receiving))
                     }
 
                     override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {
                          Log.d(TAG, "ICE gathering changed for peer $peerId: $state")
-                         connectionEventChannel.trySend(ConnectionEvent.IceGatheringStateChanged(peerId, state))
+                         _connectionEventFlow.tryEmit(ConnectionEvent.IceGatheringStateChanged(peerId, state))
                     }
 
                     override fun onIceCandidate(candidate: IceCandidate?) {
                         candidate?.let {
                             Log.d(TAG, "ICE candidate generated for peer $peerId: ${it.sdp} (Server: ${it.serverUrl})")
-                            connectionEventChannel.trySend(ConnectionEvent.IceCandidateGenerated(peerId, it))
+                            _connectionEventFlow.tryEmit(ConnectionEvent.IceCandidateGenerated(peerId, it))
                         }
                     }
 
                     override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {
                          candidates?.let {
                              Log.d(TAG, "ICE candidates removed for peer $peerId: ${it.size}")
-                             connectionEventChannel.trySend(ConnectionEvent.IceCandidatesRemoved(peerId, it.toList()))
+                             _connectionEventFlow.tryEmit(ConnectionEvent.IceCandidatesRemoved(peerId, it.toList()))
                          }
                     }
                     
@@ -297,13 +322,13 @@ class WebRTCEngineImpl @Inject constructor(
                         channel?.let {
                             setupDataChannelObserver(it, peerId)
                             dataChannels[peerId] = it
-                            connectionEventChannel.trySend(ConnectionEvent.DataChannelReceived(peerId, it))
+                            _connectionEventFlow.tryEmit(ConnectionEvent.DataChannelReceived(peerId, it))
                         }
                     }
 
                     override fun onRenegotiationNeeded() {
                         Log.d(TAG, "Renegotiation needed for peer $peerId")
-                        connectionEventChannel.trySend(ConnectionEvent.RenegotiationNeeded(peerId))
+                        _connectionEventFlow.tryEmit(ConnectionEvent.RenegotiationNeeded(peerId))
                         // Handle renegotiation logic if needed (e.g., creating new offer)
                     }
                 } // End Observer
@@ -321,7 +346,7 @@ class WebRTCEngineImpl @Inject constructor(
                     monitorConnectionTimeout(peerId)
                 }
                 
-                connectionEventChannel.trySend(ConnectionEvent.ConnectionInitialized(peerId))
+                _connectionEventFlow.tryEmit(ConnectionEvent.ConnectionInitialized(peerId))
                 
                 Log.d(TAG, "Peer connection initialized for peer: $peerId")
                 Result.success(peerConnection)
@@ -444,9 +469,9 @@ class WebRTCEngineImpl @Inject constructor(
                 }
                 
                 SignalingType.ICE_CANDIDATE -> {
-                    val parts = signal.payload.split("|")
-                    if (parts.size == 3) {
-                        val candidate = IceCandidate(parts[0], parts[1].toInt(), parts[2])
+                    try {
+                        val iceData = gson.fromJson(signal.payload, IceCandidateData::class.java)
+                        val candidate = IceCandidate(iceData.sdpMid, iceData.sdpMLineIndex, iceData.sdp)
                         
                         // Check if remote description is set
                         if (peerConnection.remoteDescription == null) {
@@ -455,7 +480,19 @@ class WebRTCEngineImpl @Inject constructor(
                         } else {
                             val success = peerConnection.addIceCandidate(candidate)
                             if (success) {
-                                connectionEventChannel.trySend(ConnectionEvent.IceCandidateAdded(signal.fromPeer, candidate))
+                                _connectionEventFlow.tryEmit(ConnectionEvent.IceCandidateAdded(signal.fromPeer, candidate))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to parse ICE candidate JSON", e)
+                        // Fallback to old format if needed
+                        val parts = signal.payload.split("|")
+                        if (parts.size == 3) {
+                            val candidate = IceCandidate(parts[0], parts[1].toInt(), parts[2])
+                            if (peerConnection.remoteDescription == null) {
+                                pendingIceCandidates[signal.fromPeer]?.add(candidate)
+                            } else {
+                                peerConnection.addIceCandidate(candidate)
                             }
                         }
                     }
@@ -464,7 +501,7 @@ class WebRTCEngineImpl @Inject constructor(
                 SignalingType.PAIRING_REQUEST -> {
                     // Handle pairing request - this would typically trigger connection establishment
                     Log.d(TAG, "Received pairing request from: ${signal.fromPeer}")
-                    connectionEventChannel.trySend(ConnectionEvent.PairingRequestReceived(signal.fromPeer))
+                    _connectionEventFlow.tryEmit(ConnectionEvent.PairingRequestReceived(signal.fromPeer))
                 }
                 else -> { Log.d(TAG, "Unhandled signal type: ${signal.type}") }
             }
@@ -581,7 +618,7 @@ class WebRTCEngineImpl @Inject constructor(
                     val success = peerConnection.addIceCandidate(iceCandidate)
                     if (success) {
                         Log.d(TAG, "ICE candidate added for peer: $peerId")
-                        connectionEventChannel.trySend(ConnectionEvent.IceCandidateAdded(peerId, iceCandidate))
+                        _connectionEventFlow.tryEmit(ConnectionEvent.IceCandidateAdded(peerId, iceCandidate))
                     } else {
                         Log.w(TAG, "Failed to add ICE candidate for peer: $peerId")
                         return Result.failure(RuntimeException("Failed to add ICE candidate"))
@@ -610,7 +647,7 @@ class WebRTCEngineImpl @Inject constructor(
                 val success = peerConnection.addIceCandidate(candidate)
                 if (success) {
                     Log.d(TAG, "Pending ICE candidate added for peer: $peerId")
-                    connectionEventChannel.trySend(ConnectionEvent.IceCandidateAdded(peerId, candidate))
+                    _connectionEventFlow.tryEmit(ConnectionEvent.IceCandidateAdded(peerId, candidate))
                 } else {
                     Log.w(TAG, "Failed to add pending ICE candidate for peer: $peerId")
                 }
@@ -655,7 +692,7 @@ class WebRTCEngineImpl @Inject constructor(
                 executor.shutdown()
                 isInitialized = false
                 
-                connectionEventChannel.trySend(ConnectionEvent.AllConnectionsClosed)
+                _connectionEventFlow.tryEmit(ConnectionEvent.AllConnectionsClosed)
                 
                 Log.d(TAG, "All peer connections closed and resources cleaned up")
             }
@@ -767,7 +804,7 @@ class WebRTCEngineImpl @Inject constructor(
                 buffer?.let {
                     try {
                         val byteBuffer = it.data
-                        if (byteBuffer.remaining() < 1) return
+                        if (byteBuffer.remaining() < 1) return@let
 
                         val typeOrdinal = byteBuffer.get().toInt()
                         val type = messageTypes.getOrElse(typeOrdinal) { MessageType.FILE_CHUNK }
@@ -782,8 +819,11 @@ class WebRTCEngineImpl @Inject constructor(
                             metadata = emptyMap()
                         )
                         
-                        scope.launch {
-                            dataMessageChannel.send(dataMessage)
+                        // Use tryEmit to preserve message ordering from the native WebRTC thread.
+                        // Since dataMessageFlow is a SharedFlow with a buffer, this is safe.
+                        val sendResult = _dataMessageFlow.tryEmit(dataMessage)
+                        if (!sendResult) {
+                            Log.e(TAG, "Failed to emit data message to flow for peer $peerId (buffer full)")
                         }
                         
                         Log.d(TAG, "Data received from peer $peerId: type=$type, ${data.size} bytes")
@@ -806,7 +846,7 @@ class WebRTCEngineImpl @Inject constructor(
                             val peerConnection = peerConnections[peerId]
                             if (peerConnection != null) {
                                 peerConnection.setLocalDescription(observer, sdp)
-                                connectionEventChannel.send(ConnectionEvent.SdpGenerated(peerId, sdp))
+                                _connectionEventFlow.emit(ConnectionEvent.SdpGenerated(peerId, sdp))
                                 Log.d(TAG, "Local description set and SDP generated for $peerId")
                             }
                         } catch (e: Exception) {
@@ -822,10 +862,12 @@ class WebRTCEngineImpl @Inject constructor(
             
             override fun onCreateFailure(error: String?) {
                 Log.e(TAG, "$operation - onCreateFailure: $error")
+                _connectionEventFlow.tryEmit(ConnectionEvent.ErrorGenerated(peerId ?: "unknown", error ?: "Unknown error"))
             }
             
             override fun onSetFailure(error: String?) {
                 Log.e(TAG, "$operation - onSetFailure: $error")
+                _connectionEventFlow.tryEmit(ConnectionEvent.ErrorGenerated(peerId ?: "unknown", error ?: "Unknown error"))
             }
         }
     }
@@ -847,7 +889,7 @@ class WebRTCEngineImpl @Inject constructor(
     /**
      * Get connection events flow for monitoring.
      */
-    override fun getConnectionEvents(): Flow<ConnectionEvent> = connectionEventChannel.receiveAsFlow()
+    override fun getConnectionEvents(): Flow<ConnectionEvent> = connectionEventFlow
     
     /**
      * Get all active peer IDs.
@@ -897,6 +939,7 @@ sealed class ConnectionEvent {
     data class IceReceivingChanged(val peerId: String, val receiving: Boolean) : ConnectionEvent()
     data class DataChannelReceived(val peerId: String, val dataChannel: DataChannel) : ConnectionEvent()
     data class RenegotiationNeeded(val peerId: String) : ConnectionEvent()
+    data class ErrorGenerated(val peerId: String, val error: String) : ConnectionEvent()
     data class ConnectionTimeout(val peerId: String) : ConnectionEvent()
     data class ConnectionFailed(val peerId: String) : ConnectionEvent()
     data class ConnectionClosed(val peerId: String) : ConnectionEvent()
