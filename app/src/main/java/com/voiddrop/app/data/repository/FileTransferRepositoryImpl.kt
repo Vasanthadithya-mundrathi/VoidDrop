@@ -163,19 +163,13 @@ class FileTransferRepositoryImpl @Inject constructor(
             encodedKey = Base64.encodeToString(cryptoManager.keyToBytes(key), Base64.NO_WRAP)
         )
         val headerJson = gson.toJson(header)
-        val headerSendResult = webRTCEngine.sendData(headerJson.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_HEADER)
-        if (headerSendResult.isFailure) {
-            throw Exception("Failed to send file header: ${headerSendResult.exceptionOrNull()?.message}")
-        }
+        webRTCEngine.sendData(headerJson.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_HEADER)
 
         // 2. Stream & Send Chunks
         var bytesSent = 0L
         fileSystemManager.readFile(uri).collect { chunk ->
             val encryptedChunk = cryptoManager.encrypt(chunk, key)
-            val sendResult = webRTCEngine.sendData(encryptedChunk, peerId, MessageType.FILE_CHUNK)
-            if (sendResult.isFailure) {
-                throw Exception("Failed to send file chunk: ${sendResult.exceptionOrNull()?.message}")
-            }
+            webRTCEngine.sendData(encryptedChunk, peerId, MessageType.FILE_CHUNK)
             
             bytesSent += chunk.size
             progressFlow.value = progressFlow.value.copy(
@@ -185,10 +179,7 @@ class FileTransferRepositoryImpl @Inject constructor(
         }
 
         // 3. Send Complete
-        val completeResult = webRTCEngine.sendData(fileId.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_COMPLETE)
-        if (completeResult.isFailure) {
-            throw Exception("Failed to send file complete: ${completeResult.exceptionOrNull()?.message}")
-        }
+        webRTCEngine.sendData(fileId.toByteArray(Charsets.UTF_8), peerId, MessageType.FILE_COMPLETE)
         updateActiveTransfersList() // Immediate update on finish
     }
 

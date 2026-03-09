@@ -12,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.GetApp
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,7 +36,6 @@ fun HomeScreen(
     onNavigateToSend: () -> Unit = {},
     onNavigateToReceive: () -> Unit = {},
     onNavigateToChat: (String) -> Unit = {},
-    onNavigateToSettings: () -> Unit = {},
     viewModel: ConnectionViewModel = hiltViewModel()
 ) {
     val sessions by viewModel.sessions.collectAsState(initial = emptyList())
@@ -98,24 +96,6 @@ fun HomeScreen(
                         color = Color.Gray
                     )
                 }
-
-                Spacer(modifier = Modifier.weight(1f))
-                Divider(color = Color.Gray)
-                NavigationDrawerItem(
-                    label = { Text("SETTINGS", fontWeight = FontWeight.Bold) },
-                    selected = false,
-                    onClick = {
-                        scope.launch { drawerState.close() }
-                        onNavigateToSettings()
-                    },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null, tint = Color.White) },
-                    colors = NavigationDrawerItemDefaults.colors(
-                        unselectedContainerColor = Color.Transparent,
-                        unselectedTextColor = Color.White
-                    ),
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     ) {

@@ -6,16 +6,13 @@ import com.voiddrop.app.data.remote.SupabaseSignalingManager
 import com.voiddrop.app.data.remote.WebRTCEngine
 import com.voiddrop.app.domain.model.*
 import com.voiddrop.app.domain.repository.ConnectionRepository
-import com.voiddrop.app.domain.repository.AppSettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import io.github.jan.supabase.realtime.RealtimeChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.webrtc.PeerConnection
 import java.util.UUID
@@ -26,8 +23,7 @@ import com.voiddrop.app.domain.model.MessageType as WebRTCMessageType
 @Singleton
 class ConnectionRepositoryImpl @Inject constructor(
     private val webRTCEngine: WebRTCEngine,
-    private val signalingManager: SupabaseSignalingManager,
-    private val appSettingsRepository: AppSettingsRepository
+    private val signalingManager: SupabaseSignalingManager
 ) : ConnectionRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -229,25 +225,12 @@ class ConnectionRepositoryImpl @Inject constructor(
 
     private fun initiateWebRTCProperties(peerId: String) {
         scope.launch {
-            try {
-                // Get TURN server IP from settings
-                val turnIp = appSettingsRepository.getTurnServerIp().first()
-                Log.d(TAG, "Using TURN server IP: $turnIp")
-                
-                // Create RTCConfiguration with ICE servers
-                val iceServers = getIceServers(turnIp)
-                val rtcConfig = PeerConnection.RTCConfiguration(iceServers)
-                
-                val pcResult = webRTCEngine.initializePeerConnection(peerId, rtcConfig)
-                if (pcResult.isSuccess) {
-                    webRTCEngine.createDataChannel("voiddrop")
-                    webRTCEngine.connect(peerId)
-                } else {
-                    Log.e(TAG, "Failed to initialize peer connection: ${pcResult.exceptionOrNull()}")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error initiating WebRTC properties", e)
-            }
+             val rtcConfig = PeerConnection.RTCConfiguration(emptyList()) 
+             val pcResult = webRTCEngine.initializePeerConnection(peerId, rtcConfig)
+             if (pcResult.isSuccess) {
+                 webRTCEngine.createDataChannel("voiddrop")
+                 webRTCEngine.connect(peerId)
+             }
         }
     }
 
@@ -324,18 +307,13 @@ class ConnectionRepositoryImpl @Inject constructor(
 
     override fun getIncomingPairingRequests(): Flow<PeerInfo?> = _pairingRequests.asStateFlow()
 
-    override fun getSignalingStatus(): Flow<RealtimeChannel.Status> = signalingManager.status
-
     override suspend fun acceptPairingRequest(peerId: String): Result<Unit> {
         return try {
             _pairingRequests.value = null
-            // Get TURN server IP from settings
-            val turnIp = appSettingsRepository.getTurnServerIp().first()
-            Log.d(TAG, "Using TURN server IP for accepting pairing: $turnIp")
-            // Create RTCConfiguration with ICE servers
-            val iceServers = getIceServers(turnIp)
-            val rtcConfig = PeerConnection.RTCConfiguration(iceServers)
+            
+            val rtcConfig = PeerConnection.RTCConfiguration(emptyList())
             webRTCEngine.initializePeerConnection(peerId, rtcConfig)
+            
             signalingManager.sendSignal(
                 SignalingMessage(
                     type = SignalingType.PAIRING_RESPONSE,
@@ -346,44 +324,8 @@ class ConnectionRepositoryImpl @Inject constructor(
             )
             Result.success(Unit)
         } catch (e: Exception) {
-            Result.failure(e)
+             Result.failure(e)
         }
-    }
-    // Helper to build ICE servers list (copied from WebRTCEngineImpl)
-    private fun getIceServers(turnIp: String): List<org.webrtc.PeerConnection.IceServer> {
-        return listOf(
-            // STUN servers (for NAT traversal discovery)
-            org.webrtc.PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            org.webrtc.PeerConnection.IceServer.builder("stun:stun.relay.metered.ca:80").createIceServer(),
-
-            // Self-hosted TURN server (PRIMARY)
-            org.webrtc.PeerConnection.IceServer.builder("turn:$turnIp:3478")
-                .setUsername("voiddrop")
-                .setPassword("voiddrop123")
-                .createIceServer(),
-            org.webrtc.PeerConnection.IceServer.builder("turn:$turnIp:3478?transport=tcp")
-                .setUsername("voiddrop")
-                .setPassword("voiddrop123")
-                .createIceServer(),
-
-            // Metered TURN servers (FALLBACK)
-            org.webrtc.PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer(),
-            org.webrtc.PeerConnection.IceServer.builder("turn:global.relay.metered.ca:80?transport=tcp")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer(),
-            org.webrtc.PeerConnection.IceServer.builder("turn:global.relay.metered.ca:443")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer(),
-            org.webrtc.PeerConnection.IceServer.builder("turns:global.relay.metered.ca:443?transport=tcp")
-                .setUsername("c274f1dde41df1c235d77e48")
-                .setPassword("JGwabarIhQA7dscX")
-                .createIceServer()
-        )
     }
 
     override fun getConnectionStatus() = _connectionStatus.asStateFlow()

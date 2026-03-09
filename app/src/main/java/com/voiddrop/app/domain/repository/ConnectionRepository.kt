@@ -4,7 +4,6 @@ import com.voiddrop.app.domain.model.ChatMessage
 import com.voiddrop.app.domain.model.ConnectionState
 import com.voiddrop.app.domain.model.PairingCode
 import com.voiddrop.app.domain.model.PeerInfo
-import io.github.jan.supabase.realtime.RealtimeChannel
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -66,9 +65,4 @@ interface ConnectionRepository {
      * Get all known sessions.
      */
     fun getSessions(): Flow<List<PeerInfo>>
-
-    /**
-     * Get the current signaling status.
-     */
-    fun getSignalingStatus(): Flow<RealtimeChannel.Status>
 }
