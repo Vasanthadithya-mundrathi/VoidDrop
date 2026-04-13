@@ -12,8 +12,9 @@ import kotlinx.serialization.Serializable
 data class SignalingMessage(
     val type: SignalingType,
     val payload: String,
-    val fromPeer: String = "", // Default for serialization
-    val toPeer: String = ""
+    val fromPeer: String = "",
+    val toPeer: String = "",
+    val timestamp: Long = System.currentTimeMillis()
 ) : Parcelable
 
 /**
@@ -61,6 +62,16 @@ data class DataMessage(
         return result
     }
 }
+
+/**
+ * Serializable version of WebRTC IceCandidate for signaling.
+ */
+@Serializable
+data class IceCandidateData(
+    val sdpMid: String?,
+    val sdpMLineIndex: Int,
+    val sdp: String
+)
 
 /**
  * Types of data messages.

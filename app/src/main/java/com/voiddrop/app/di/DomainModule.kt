@@ -1,8 +1,6 @@
 package com.voiddrop.app.di
 
 
-import com.voiddrop.app.domain.manager.FileSystemManager
-import com.voiddrop.app.domain.manager.FileSystemManagerImpl
 import com.voiddrop.app.domain.repository.ConnectionRepository
 import com.voiddrop.app.domain.repository.FileTransferRepository
 import com.voiddrop.app.domain.usecase.connection.GeneratePairingCodeUseCase
@@ -25,13 +23,6 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 abstract class DomainModule {
 
-
-
-    @Binds
-    @Singleton
-    abstract fun bindFileSystemManager(
-        fileSystemManagerImpl: FileSystemManagerImpl
-    ): FileSystemManager
 
     companion object {
         @Provides

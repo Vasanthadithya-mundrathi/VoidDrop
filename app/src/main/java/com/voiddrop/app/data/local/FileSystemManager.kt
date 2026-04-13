@@ -64,4 +64,14 @@ interface FileSystemManager {
      * Check if file type is supported for transfer.
      */
     fun isFileTypeSupported(mimeType: String): Boolean
+
+    /**
+     * Clear all files in the VoidDrop directory for forensic deniability.
+     */
+    suspend fun clearAllFiles(): Result<Unit>
+
+    /**
+     * Save a file from ephemeral storage to the public Downloads folder.
+     */
+    suspend fun saveToDownloads(uri: Uri, fileName: String): Result<Uri>
 }

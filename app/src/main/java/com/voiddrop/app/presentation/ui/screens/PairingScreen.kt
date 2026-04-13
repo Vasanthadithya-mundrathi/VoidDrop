@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,10 +18,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.window.DialogProperties
+import com.voiddrop.app.util.AppLogger
 
 /**
  * VoidDrop Pairing Screen - Pure Black Background
@@ -35,11 +42,12 @@ fun PairingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val isPairingMode = initialMode == "receive" // Fixed mode based on nav argument
-    
     var inputCode by remember { mutableStateOf("") }
     var inputAlias by remember { mutableStateOf("") }
+    var showLogs by remember { mutableStateOf(false) }
     
     val sessions by viewModel.sessions.collectAsState(initial = emptyList())
+    val appLogs by AppLogger.logs.collectAsState()
     
     // Side-effect: Navigate to Chat when connected
     LaunchedEffect(sessions) {
@@ -48,6 +56,10 @@ fun PairingScreen(
             onNavigateToChat(connectedPeer.peerId) // Pass ID
         }
     }
+    
+    // Track connection failures
+    val hasFailedPeer = sessions.any { it.connectionState == com.voiddrop.app.domain.model.ConnectionState.FAILED }
+    val isConnecting = sessions.any { it.connectionState == com.voiddrop.app.domain.model.ConnectionState.CONNECTING }
 
     // Generate code when entering Receive logic (if none exists)
     LaunchedEffect(isPairingMode) {
@@ -174,8 +186,12 @@ fun PairingScreen(
                         letterSpacing = 3.sp
                     ),
                     color = Color.White,
-                    modifier = Modifier.padding(start = 16.dp)
+                    modifier = Modifier.padding(start = 16.dp).weight(1f)
                 )
+                
+                IconButton(onClick = { showLogs = true }) {
+                    Icon(Icons.Default.Terminal, contentDescription = "View Logs", tint = Color.Gray)
+                }
             }
             
             // Content
@@ -227,10 +243,24 @@ fun PairingScreen(
                                 .scale(qrScale)
                         )
                         
-                        Text(
-                             text = "Waiting for peer...",
-                             color = Color.Gray
-                        )
+                        if (hasFailedPeer) {
+                            Text(
+                                text = "Connection failed. Try generating a new code.",
+                                color = Color.Red,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        } else if (isConnecting && uiState.pairingRequest == null && sessions.any { it.peerId != "pending_connection" }) {
+                            Text(
+                                text = "Peer found! Establishing secure connection...",
+                                color = Color(0xFF00FF88)
+                            )
+                        } else {
+                            Text(
+                                text = "Waiting for peer...",
+                                color = Color.Gray
+                            )
+                        }
                     }
 
                 } else {
@@ -313,6 +343,24 @@ fun PairingScreen(
                              modifier = Modifier.padding(top = 16.dp)
                          )
                     }
+                    
+                    // Show connection progress feedback
+                    if (isConnecting) {
+                        Text(
+                            text = "Establishing secure P2P connection...",
+                            color = Color(0xFF00FF88),
+                            modifier = Modifier.padding(top = 16.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    if (hasFailedPeer) {
+                        Text(
+                            text = "Connection failed. Check code and try again.",
+                            color = Color.Red,
+                            modifier = Modifier.padding(top = 8.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
@@ -328,9 +376,43 @@ fun PairingScreen(
             color = Color.White,
             textAlign = TextAlign.Center,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp)
                 .alpha(0.6f)
         )
+        
+        // Logs Dialog
+        if (showLogs) {
+             AlertDialog(
+                 onDismissRequest = { showLogs = false },
+                 modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.8f).border(1.dp, Color.White, MaterialTheme.shapes.large),
+                 containerColor = Color.Black,
+                 properties = DialogProperties(usePlatformDefaultWidth = false),
+                 title = { 
+                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                         Text("Live Connection Logs", color = Color.White, modifier = Modifier.weight(1f))
+                         IconButton(onClick = { AppLogger.clearLogs() }) {
+                             Icon(Icons.Default.Info, contentDescription = "Clear", tint = Color.LightGray)
+                         }
+                         IconButton(onClick = { showLogs = false }) {
+                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                         }
+                     }
+                 },
+                 text = {
+                     LazyColumn(modifier = Modifier.fillMaxSize().background(Color(0xFF111111))) {
+                         items(appLogs) { log ->
+                             val color = when {
+                                 log.contains(" E/") -> Color.Red
+                                 log.contains(" W/") -> Color.Yellow
+                                 else -> Color.LightGray
+                             }
+                             Spacer(Modifier.height(4.dp))
+                             Text(log, color = color, fontSize = 10.sp, fontFamily = FontFamily.Monospace, lineHeight = 12.sp)
+                             Divider(color = Color.DarkGray, thickness = 0.5.dp)
+                         }
+                     }
+                 },
+                 confirmButton = {}
+             )
+        }
     }
 }

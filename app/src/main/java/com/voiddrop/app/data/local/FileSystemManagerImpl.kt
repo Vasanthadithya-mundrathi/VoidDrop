@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
-import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -20,15 +19,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Implementation of file system manager for VoidDrop application.
  * 
- * Handles file operations including reading, writing, and managing files
- * with Flow-based streaming for efficient memory usage.
+ * Handles ephemeral, RAM-centric file operations.
  */
 @Singleton
 class FileSystemManagerImpl @Inject constructor(
@@ -38,62 +35,19 @@ class FileSystemManagerImpl @Inject constructor(
     companion object {
         private const val TAG = "FileSystemManagerImpl"
         private const val VOIDDROP_DIRECTORY = "VoidDrop"
-        private const val CHUNK_SIZE = 64 * 1024 // 64KB chunks for optimized WebRTC throughput
-        private const val MIN_FREE_SPACE_BYTES = 100 * 1024 * 1024L // 100MB minimum free space
+        private const val CHUNK_SIZE = 32 * 1024
+        private const val MIN_FREE_SPACE_BYTES = 100 * 1024 * 1024L
         
-        // Supported file types for transfer
         private val SUPPORTED_MIME_TYPES = setOf(
-            // Documents
-            "application/pdf",
-            "application/msword",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/vnd.ms-excel",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.ms-powerpoint",
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "text/plain",
-            "text/csv",
-            "application/rtf",
-            
-            // Images
-            "image/jpeg",
-            "image/png",
-            "image/gif",
-            "image/bmp",
-            "image/webp",
-            "image/svg+xml",
-            
-            // Videos
-            "video/mp4",
-            "video/avi",
-            "video/mkv",
-            "video/mov",
-            "video/wmv",
-            "video/webm",
-            "video/3gpp",
-            
-            // Audio
-            "audio/mp3",
-            "audio/wav",
-            "audio/aac",
-            "audio/ogg",
-            "audio/flac",
-            "audio/m4a",
-            
-            // Archives
-            "application/zip",
-            "application/x-rar-compressed",
-            "application/x-7z-compressed",
-            "application/x-tar",
-            "application/gzip",
-            
-            // Other common types
-            "application/json",
-            "application/xml",
-            "text/html",
-            "text/css",
-            "text/javascript",
-            "application/octet-stream"
+            "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "text/plain", "text/csv", "application/rtf",
+            "image/jpeg", "image/png", "image/gif", "image/bmp", "image/webp", "image/svg+xml",
+            "video/mp4", "video/avi", "video/mkv", "video/mov", "video/wmv", "video/webm", "video/3gpp",
+            "audio/mp3", "audio/wav", "audio/aac", "audio/ogg", "audio/flac", "audio/m4a",
+            "application/zip", "application/x-rar-compressed", "application/x-7z-compressed", "application/x-tar", "application/gzip",
+            "application/json", "application/xml", "text/html", "text/css", "text/javascript", "application/octet-stream"
         )
     }
     
@@ -102,255 +56,183 @@ class FileSystemManagerImpl @Inject constructor(
             context.contentResolver.openInputStream(uri)?.use { inputStream ->
                 val buffer = ByteArray(CHUNK_SIZE)
                 var bytesRead: Int
-                
                 while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                    if (bytesRead == CHUNK_SIZE) {
-                        emit(buffer.copyOf())
-                    } else {
-                        emit(buffer.copyOf(bytesRead))
-                    }
+                    emit(if (bytesRead == CHUNK_SIZE) buffer.copyOf() else buffer.copyOf(bytesRead))
                 }
-            } ?: throw IOException("Unable to open input stream for URI: $uri")
+            } ?: throw IOException("Unable to open input stream")
         } catch (e: Exception) {
-            Log.e(TAG, "Error reading file: $uri", e)
-            throw IOException("Failed to read file: ${e.message}", e)
+            Log.e(TAG, "Error reading file", e)
+            throw IOException("Failed to read file", e)
         }
     }.flowOn(Dispatchers.IO)
     
     override suspend fun writeFile(fileName: String, data: Flow<ByteArray>): Result<Uri> = withContext(Dispatchers.IO) {
         try {
-            // Create VoidDrop directory if it doesn't exist
             val voidDropDir = createVoidDropDirectory().getOrThrow()
+            val finalFile = getUniqueFile(voidDropDir, fileName)
             
-            // Create the target file
-            val targetFile = File(voidDropDir, fileName)
-            var fileIndex = 1
-            var finalFile = targetFile
-            
-            // Handle duplicate file names
-            while (finalFile.exists()) {
-                val nameWithoutExtension = fileName.substringBeforeLast(".")
-                val extension = fileName.substringAfterLast(".", "")
-                val newName = if (extension.isNotEmpty()) {
-                    "${nameWithoutExtension}_$fileIndex.$extension"
-                } else {
-                    "${nameWithoutExtension}_$fileIndex"
-                }
-                finalFile = File(voidDropDir, newName)
-                fileIndex++
-            }
-            
-            // Write data to file
             FileOutputStream(finalFile).use { outputStream ->
-                data.collect { chunk ->
-                    outputStream.write(chunk)
-                }
+                data.collect { chunk -> outputStream.write(chunk) }
                 outputStream.flush()
             }
-            
-            Log.d(TAG, "File written successfully: ${finalFile.absolutePath}")
             Result.success(Uri.fromFile(finalFile))
-            
         } catch (e: Exception) {
-            Log.e(TAG, "Error writing file: $fileName", e)
-            Result.failure(IOException("Failed to write file: ${e.message}", e))
+            Result.failure(e)
         }
     }
     
+    private fun getUniqueFile(directory: File, fileName: String): File {
+        var file = File(directory, fileName)
+        var index = 1
+        while (file.exists()) {
+            val name = fileName.substringBeforeLast(".")
+            val ext = fileName.substringAfterLast(".", "")
+            file = File(directory, if (ext.isNotEmpty()) "${name}_$index.$ext" else "${name}_$index")
+            index++
+        }
+        return file
+    }
+
     override suspend fun getFileInfo(uri: Uri): Result<FileInfo> = withContext(Dispatchers.IO) {
         try {
             val cursor = context.contentResolver.query(uri, null, null, null, null)
             cursor?.use {
                 if (it.moveToFirst()) {
-                    val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIndex = it.getColumnIndex(OpenableColumns.SIZE)
-                    
-                    val name = if (nameIndex != -1) it.getString(nameIndex) else "Unknown"
-                    val size = if (sizeIndex != -1) it.getLong(sizeIndex) else 0L
-                    
-                    // Get MIME type
+                    val name = it.getString(it.getColumnIndex(OpenableColumns.DISPLAY_NAME) ?: -1) ?: "Unknown"
+                    val size = it.getLong(it.getColumnIndex(OpenableColumns.SIZE) ?: -1)
                     val mimeType = context.contentResolver.getType(uri) ?: getMimeTypeFromExtension(name)
-                    
-                    val fileInfo = FileInfo(
-                        uri = uri,
-                        name = name,
-                        size = size,
-                        mimeType = mimeType
-                    )
-                    
-                    Result.success(fileInfo)
-                } else {
-                    Result.failure(IOException("Unable to read file information"))
-                }
-            } ?: Result.failure(IOException("Unable to query file information"))
-            
+                    Result.success(FileInfo(uri, name, size, mimeType))
+                } else Result.failure(IOException("Empty cursor"))
+            } ?: Result.failure(IOException("Null cursor"))
         } catch (e: Exception) {
-            Log.e(TAG, "Error getting file info for URI: $uri", e)
-            Result.failure(IOException("Failed to get file info: ${e.message}", e))
+            Result.failure(e)
         }
     }
     
     override suspend fun createVoidDropDirectory(): Result<File> = withContext(Dispatchers.IO) {
         try {
-            // Use external files directory for app-specific storage
-            val externalFilesDir = context.getExternalFilesDir(null)
-                ?: return@withContext Result.failure(IOException("External storage not available"))
+            // RAM-ONLY: Use internal cache directory
+            val voidDropDir = File(context.cacheDir, VOIDDROP_DIRECTORY)
+            if (!voidDropDir.exists()) voidDropDir.mkdirs()
             
-            val voidDropDir = File(externalFilesDir, VOIDDROP_DIRECTORY)
-            
-            if (!voidDropDir.exists()) {
-                val created = voidDropDir.mkdirs()
-                if (!created) {
-                    return@withContext Result.failure(IOException("Failed to create VoidDrop directory"))
-                }
-                Log.d(TAG, "VoidDrop directory created: ${voidDropDir.absolutePath}")
-            }
-            
-            // Create .nomedia file to prevent media scanner from indexing
-            val noMediaFile = File(voidDropDir, ".nomedia")
-            if (!noMediaFile.exists()) {
-                noMediaFile.createNewFile()
-            }
+            // Forensic security: .nomedia
+            File(voidDropDir, ".nomedia").let { if (!it.exists()) it.createNewFile() }
             
             Result.success(voidDropDir)
-            
         } catch (e: Exception) {
-            Log.e(TAG, "Error creating VoidDrop directory", e)
-            Result.failure(IOException("Failed to create directory: ${e.message}", e))
+            Result.failure(e)
         }
     }
     
     override fun getTransferredFiles(): Flow<List<FileInfo>> = flow {
-        try {
-            val voidDropDir = createVoidDropDirectory().getOrNull()
-            if (voidDropDir == null || !voidDropDir.exists()) {
-                emit(emptyList())
-                return@flow
-            }
-            
-            val files = voidDropDir.listFiles()?.filter { file ->
-                file.isFile && !file.name.startsWith(".")
-            }?.mapNotNull { file ->
-                try {
-                    val uri = Uri.fromFile(file)
-                    val mimeType = getMimeTypeFromExtension(file.name)
-                    
-                    FileInfo(
-                        uri = uri,
-                        name = file.name,
-                        size = file.length(),
-                        mimeType = mimeType,
-                        transferDate = file.lastModified()
-                    )
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error processing file: ${file.name}", e)
-                    null
-                }
-            } ?: emptyList()
-            
-            // Sort by transfer date (most recent first)
-            emit(files.sortedByDescending { it.transferDate ?: 0L })
-            
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting transferred files", e)
-            emit(emptyList())
-        }
+        val voidDropDir = File(context.cacheDir, VOIDDROP_DIRECTORY)
+        if (voidDropDir.exists()) {
+            val files = voidDropDir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") }?.map { 
+                FileInfo(Uri.fromFile(it), it.name, it.length(), getMimeTypeFromExtension(it.name), it.lastModified())
+            }?.sortedByDescending { it.transferDate } ?: emptyList()
+            emit(files)
+        } else emit(emptyList())
     }.flowOn(Dispatchers.IO)
     
     override suspend fun hasEnoughSpace(requiredBytes: Long): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val externalFilesDir = context.getExternalFilesDir(null) ?: return@withContext false
-            val stat = StatFs(externalFilesDir.absolutePath)
-            val availableBytes = stat.availableBytes
-            
-            // Ensure we have the required bytes plus minimum free space buffer
-            val hasSpace = availableBytes >= (requiredBytes + MIN_FREE_SPACE_BYTES)
-            
-            Log.d(TAG, "Storage check - Required: $requiredBytes, Available: $availableBytes, Has space: $hasSpace")
-            hasSpace
-            
-        } catch (e: Exception) {
-            Log.e(TAG, "Error checking storage space", e)
-            false
-        }
+        val stat = StatFs(context.cacheDir.absolutePath)
+        stat.availableBytes >= (requiredBytes + MIN_FREE_SPACE_BYTES)
     }
     
     override suspend fun deleteFile(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            when (uri.scheme) {
-                "file" -> {
-                    val file = File(uri.path ?: return@withContext Result.failure(IOException("Invalid file path")))
-                    if (file.exists() && file.delete()) {
-                        Log.d(TAG, "File deleted successfully: ${file.absolutePath}")
-                        Result.success(Unit)
-                    } else {
-                        Result.failure(IOException("Failed to delete file or file does not exist"))
-                    }
-                }
-                "content" -> {
-                    // For content URIs, try to delete using DocumentFile
-                    val documentFile = DocumentFile.fromSingleUri(context, uri)
-                    if (documentFile?.delete() == true) {
-                        Log.d(TAG, "Content file deleted successfully: $uri")
-                        Result.success(Unit)
-                    } else {
-                        Result.failure(IOException("Failed to delete content file"))
-                    }
-                }
-                else -> {
-                    Result.failure(IOException("Unsupported URI scheme: ${uri.scheme}"))
-                }
+            val success = if (uri.scheme == "file") {
+                File(uri.path ?: "").delete()
+            } else {
+                DocumentFile.fromSingleUri(context, uri)?.delete() ?: false
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error deleting file: $uri", e)
-            Result.failure(IOException("Failed to delete file: ${e.message}", e))
-        }
+            if (success) Result.success(Unit) else Result.failure(IOException("Failed to delete"))
+        } catch (e: Exception) { Result.failure(e) }
     }
     
-    /**
-     * Get MIME type from file extension.
-     */
     private fun getMimeTypeFromExtension(fileName: String): String {
         val extension = fileName.substringAfterLast(".", "").lowercase()
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) 
-            ?: "application/octet-stream"
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
     }
     
-    /**
-     * Get available storage space in bytes.
-     */
-    override suspend fun getAvailableSpace(): Long = withContext(Dispatchers.IO) {
-        try {
-            val externalFilesDir = context.getExternalFilesDir(null) ?: return@withContext 0L
-            val stat = StatFs(externalFilesDir.absolutePath)
-            stat.availableBytes
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting available space", e)
-            0L
-        }
-    }
-    
-    /**
-     * Get total storage space in bytes.
-     */
-    override suspend fun getTotalSpace(): Long = withContext(Dispatchers.IO) {
-        try {
-            val externalFilesDir = context.getExternalFilesDir(null) ?: return@withContext 0L
-            val stat = StatFs(externalFilesDir.absolutePath)
-            stat.totalBytes
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting total space", e)
-            0L
-        }
-    }
-    
-    /**
-     * Get supported file types for transfer.
-     */
+    override suspend fun getAvailableSpace(): Long = StatFs(context.cacheDir.absolutePath).availableBytes
+    override suspend fun getTotalSpace(): Long = StatFs(context.cacheDir.absolutePath).totalBytes
     override fun getSupportedFileTypes(): List<String> = SUPPORTED_MIME_TYPES.toList()
-    
-    /**
-     * Check if file type is supported for transfer.
-     */
     override fun isFileTypeSupported(mimeType: String): Boolean = SUPPORTED_MIME_TYPES.contains(mimeType)
+
+    override suspend fun clearAllFiles(): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val voidDropDir = File(context.cacheDir, VOIDDROP_DIRECTORY)
+            if (voidDropDir.exists()) {
+                voidDropDir.deleteRecursively()
+                Log.d(TAG, "Void wiped successfully")
+            }
+            Result.success(Unit)
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    override suspend fun saveToDownloads(uri: Uri, fileName: String): Result<Uri> = withContext(Dispatchers.IO) {
+        try {
+            Log.d(TAG, "Attempting to save to downloads: $fileName (URI: $uri)")
+            
+            val inputStream = if (uri.scheme == "file") {
+                val path = uri.path ?: throw IOException("Invalid file path")
+                java.io.FileInputStream(File(path))
+            } else {
+                context.contentResolver.openInputStream(uri) ?: throw IOException("InputStream null")
+            }
+
+            val mimeType = getMimeTypeFromExtension(fileName)
+            
+            // For Android 10+ (Scoped Storage)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val contentValues = android.content.ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1) // Mark as pending
+                }
+                
+                val downloadUri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValues) 
+                    ?: throw IOException("Failed to create MediaStore entry")
+                    
+                try {
+                    context.contentResolver.openOutputStream(downloadUri)?.use { output ->
+                        inputStream.use { input ->
+                            input.copyTo(output)
+                        }
+                    } ?: throw IOException("Failed to open output stream")
+                    
+                    // Finalize the file
+                    contentValues.clear()
+                    contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(downloadUri, contentValues, null, null)
+                    
+                    Log.d(TAG, "Successfully saved to Scoped Storage: $downloadUri")
+                    Result.success(downloadUri)
+                } catch (e: Exception) {
+                    // Cleanup on failure
+                    context.contentResolver.delete(downloadUri, null, null)
+                    throw e
+                }
+            } else {
+                // For legacy Android versions
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                
+                val targetFile = getUniqueFile(downloadsDir, fileName)
+                java.io.FileOutputStream(targetFile).use { output ->
+                    inputStream.use { input ->
+                        input.copyTo(output)
+                    }
+                }
+                
+                Log.d(TAG, "Successfully saved to Legacy Storage: ${targetFile.absolutePath}")
+                Result.success(Uri.fromFile(targetFile))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save to downloads: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
 }
