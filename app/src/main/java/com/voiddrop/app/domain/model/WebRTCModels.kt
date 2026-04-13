@@ -12,8 +12,9 @@ import kotlinx.serialization.Serializable
 data class SignalingMessage(
     val type: SignalingType,
     val payload: String,
-    val fromPeer: String = "", // Default for serialization
-    val toPeer: String = ""
+    val fromPeer: String = "",
+    val toPeer: String = "",
+    val timestamp: Long = System.currentTimeMillis()
 ) : Parcelable
 
 /**

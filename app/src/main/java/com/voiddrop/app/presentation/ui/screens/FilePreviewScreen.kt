@@ -42,15 +42,50 @@ fun FilePreviewScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val file = remember(fileUri) { File(Uri.parse(fileUri).path ?: "") }
-    val fileName = remember(file) { file.name }
-    val extension = remember(fileName) { fileName.substringAfterLast(".", "").lowercase() }
+    val rawUri = remember(fileUri) { Uri.parse(fileUri) }
+    
+    // Convert file:// URIs to content:// via FileProvider for secure access
+    val uri = remember(rawUri) {
+        if (rawUri.scheme == "file") {
+            try {
+                val file = java.io.File(rawUri.path ?: "")
+                if (file.exists()) {
+                    androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                } else rawUri
+            } catch (e: Exception) { rawUri }
+        } else rawUri
+    }
+    
+    val nameAndExt = remember(rawUri) {
+        var name = "Unknown"
+        if (rawUri.scheme == "file") {
+            // For file:// URIs, get name directly from path
+            name = java.io.File(rawUri.path ?: "").name
+        } else if (rawUri.scheme == "content") {
+            try {
+                val cursor = context.contentResolver.query(rawUri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                cursor?.use {
+                    if (it.moveToFirst()) {
+                        name = it.getString(it.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME))
+                    }
+                }
+            } catch (e: Exception) {}
+        }
+        val ext = name.substringAfterLast(".", "").lowercase()
+        Pair(name, ext)
+    }
+    
+    val fileName = nameAndExt.first
+    val extension = nameAndExt.second
     
     val isImage = remember(extension) { listOf("jpg", "jpeg", "png", "webp", "gif").contains(extension) }
     val isText = remember(extension) { listOf("txt", "log", "json", "md", "csv", "xml", "html", "css", "js").contains(extension) }
     val isVideo = remember(extension) { listOf("mp4", "mkv", "webm", "avi", "3gp").contains(extension) }
     val isAudio = remember(extension) { listOf("mp3", "wav", "m4a", "ogg", "aac").contains(extension) }
-    val isDocument = remember(extension) { listOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx").contains(extension) }
     
     var textContent by remember { mutableStateOf<String?>(null) }
     
@@ -58,12 +93,17 @@ fun FilePreviewScreen(
     var mediaPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
 
-    LaunchedEffect(file) {
-        if (isText && file.exists()) {
-            try {
-                textContent = file.readText()
-            } catch (e: Exception) {
-                textContent = "Error reading file content."
+    // Load text content for text files
+    LaunchedEffect(uri, isText) {
+        if (isText) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        textContent = stream.bufferedReader().readText()
+                    }
+                } catch (e: Exception) {
+                    textContent = "Failed to read file: ${e.message}"
+                }
             }
         }
     }
@@ -102,20 +142,20 @@ fun FilePreviewScreen(
             when {
                 isImage -> {
                     AsyncImage(
-                        model = file,
+                        model = uri,
                         contentDescription = "Preview",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Fit
                     )
                 }
                 extension == "pdf" -> {
-                    PdfPreview(file = file)
+                    PdfPreview(uri = uri)
                 }
                 isVideo -> {
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { ctx ->
                             android.widget.VideoView(ctx).apply {
-                                setVideoURI(Uri.fromFile(file))
+                                setVideoURI(uri) // VideoView supports content URIs
                                 val controller = android.widget.MediaController(ctx)
                                 controller.setAnchorView(this)
                                 setMediaController(controller)
@@ -137,7 +177,7 @@ fun FilePreviewScreen(
                         Button(
                             onClick = {
                                 if (mediaPlayer == null) {
-                                    mediaPlayer = android.media.MediaPlayer.create(context, Uri.fromFile(file))
+                                    mediaPlayer = android.media.MediaPlayer.create(context, uri)
                                     mediaPlayer?.setOnCompletionListener { isPlaying = false }
                                 }
                                 if (isPlaying) {
@@ -180,13 +220,17 @@ fun FilePreviewScreen(
                         Button(
                             onClick = {
                                 try {
-                                    val uri = androidx.core.content.FileProvider.getUriForFile(
-                                        context,
-                                        "${context.packageName}.fileprovider",
-                                        file
-                                    )
+                                    val finalUri = if (uri.scheme == "file") {
+                                        androidx.core.content.FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            java.io.File(uri.path ?: "")
+                                        )
+                                    } else {
+                                        uri
+                                    }
                                     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                                        setDataAndType(uri, context.contentResolver.getType(uri) ?: "application/octet-stream")
+                                        setDataAndType(finalUri, context.contentResolver.getType(finalUri) ?: "application/octet-stream")
                                         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
@@ -213,29 +257,39 @@ fun FilePreviewScreen(
 }
 
 @Composable
-fun PdfPreview(file: File) {
+fun PdfPreview(uri: Uri) {
+    val context = LocalContext.current
     var pages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(file) {
+    LaunchedEffect(uri) {
         withContext(Dispatchers.IO) {
             try {
-                val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(pfd)
-                val bitmaps = mutableListOf<Bitmap>()
-                
-                for (i in 0 until renderer.pageCount) {
-                    val page = renderer.openPage(i)
-                    // Reasonable quality for preview
-                    val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmaps.add(bitmap)
-                    page.close()
+                val pfd = if (uri.scheme == "content") {
+                    context.contentResolver.openFileDescriptor(uri, "r")
+                } else {
+                    ParcelFileDescriptor.open(java.io.File(uri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
                 }
                 
-                renderer.close()
-                pfd.close()
-                pages = bitmaps
+                if (pfd != null) {
+                    val renderer = PdfRenderer(pfd)
+                    val bitmaps = mutableListOf<Bitmap>()
+                    
+                    for (i in 0 until renderer.pageCount) {
+                        val page = renderer.openPage(i)
+                        // Reasonable quality for preview
+                        val bitmap = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmaps.add(bitmap)
+                        page.close()
+                    }
+                    
+                    renderer.close()
+                    pfd.close()
+                    pages = bitmaps
+                } else {
+                    error = "Failed to open descriptor"
+                }
             } catch (e: Exception) {
                 error = "Failed to render PDF: ${e.message}"
             }

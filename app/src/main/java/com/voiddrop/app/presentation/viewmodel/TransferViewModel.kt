@@ -80,30 +80,45 @@ class TransferViewModel @Inject constructor(
 
     fun openFile(fileUri: String) {
         try {
-            val file = File(Uri.parse(fileUri).path ?: "")
-            if (!file.exists()) {
-                Log.e(TAG, "File does not exist: $fileUri")
-                Toast.makeText(context, "File no longer in Void.", Toast.LENGTH_SHORT).show()
-                return
+            val parsedUri = Uri.parse(fileUri)
+            
+            val (contentUri, file) = if (parsedUri.scheme == "file") {
+                val f = File(parsedUri.path ?: "")
+                if (!f.exists()) {
+                    Log.e(TAG, "File does not exist: $fileUri")
+                    Toast.makeText(context, "File no longer in Void.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                // Convert file:// to content:// via FileProvider
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    f
+                )
+                Pair(uri, f)
+            } else {
+                Pair(parsedUri, null)
             }
 
-            // Use FileProvider for secure URI sharing
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-
-            val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            val mimeType = if (file != null) {
+                val ext = file.name.substringAfterLast(".", "").lowercase()
+                android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    ?: "application/octet-stream"
+            } else {
+                context.contentResolver.getType(contentUri) ?: "application/octet-stream"
+            }
             
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeType)
+                setDataAndType(contentUri, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+        } catch (e: android.content.ActivityNotFoundException) {
+            Toast.makeText(context, "No app found to open this file type.", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to open file: $fileUri", e)
+            Toast.makeText(context, "Failed to open file.", Toast.LENGTH_SHORT).show()
         }
     }
 

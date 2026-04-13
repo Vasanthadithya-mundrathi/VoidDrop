@@ -1,10 +1,11 @@
 package com.voiddrop.app.presentation.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,6 +50,36 @@ fun ChatScreen(
     var messageText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
+    // Track pending download for permission flow
+    var pendingDownloadUri by remember { mutableStateOf<String?>(null) }
+    var pendingDownloadName by remember { mutableStateOf<String?>(null) }
+
+    // Storage permission launcher (for Android < 10)
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && pendingDownloadUri != null && pendingDownloadName != null) {
+            transferViewModel.downloadFile(pendingDownloadUri!!, pendingDownloadName!!)
+        } else if (!granted) {
+            android.widget.Toast.makeText(context, "Storage permission required to download files", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        pendingDownloadUri = null
+        pendingDownloadName = null
+    }
+
+    // Safe download function that handles permissions
+    fun safeDownload(fileUri: String, fileName: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Android 10+ uses Scoped Storage — no permission needed for MediaStore
+            transferViewModel.downloadFile(fileUri, fileName)
+        } else {
+            // Android 9 and below — need WRITE_EXTERNAL_STORAGE
+            pendingDownloadUri = fileUri
+            pendingDownloadName = fileName
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
     // File Picker
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -87,19 +118,31 @@ fun ChatScreen(
         
         // Active Transfers Indicator
         if (transfers.isNotEmpty()) {
-             val activeCount = transfers.count { it.status == TransferStatus.IN_PROGRESS }
-             if (activeCount > 0) {
+             val activeTransfers = transfers.filter { it.status == TransferStatus.IN_PROGRESS }
+             if (activeTransfers.isNotEmpty()) {
                  Surface(
                      color = Color.DarkGray,
                      modifier = Modifier.fillMaxWidth().padding(8.dp),
                      shape = RoundedCornerShape(8.dp)
                  ) {
-                     Text(
-                         "Transfers in progress: $activeCount", 
-                         color = Color.White, 
-                         modifier = Modifier.padding(8.dp),
-                         fontSize = 12.sp
-                     )
+                     Column(modifier = Modifier.padding(8.dp)) {
+                         activeTransfers.forEach { transfer ->
+                             val percent = if (transfer.totalBytes > 0) {
+                                 (transfer.transferredBytes * 100 / transfer.totalBytes).toInt()
+                             } else 0
+                             Text(
+                                 "⬆ ${transfer.fileName} — $percent%",
+                                 color = Color.White,
+                                 fontSize = 12.sp
+                             )
+                             LinearProgressIndicator(
+                                 progress = if (transfer.totalBytes > 0) transfer.transferredBytes.toFloat() / transfer.totalBytes else 0f,
+                                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+                                 color = Color(0xFF00FF88),
+                                 trackColor = Color(0xFF333333)
+                             )
+                         }
+                     }
                  }
              }
         }
@@ -113,20 +156,14 @@ fun ChatScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Mix normal chat messages and Transfer items if needed.
-            // For now, listing transfers at the bottom or intermixed is hard without unified model.
-            // We just show Chat History (Text).
             items(chatHistory) { msg ->
                 ChatBubble(
                     message = msg, 
                     isMe = msg.senderId == "me",
                     onPreview = { msg.fileUri?.let { onNavigateToPreview(it) } },
-                    onDownload = { msg.fileUri?.let { transferViewModel.downloadFile(it, msg.fileName ?: "file") } }
+                    onDownload = { msg.fileUri?.let { safeDownload(it, msg.fileName ?: "file") } }
                 )
             }
-            
-            // Show completed transfers as "File Sent/Received" bubbles?
-            // Ideally ConnectionRepo should track these.
         }
 
         // Input Bar
@@ -213,7 +250,8 @@ fun ChatBubble(
                                 maxLines = 1
                             )
                             val sizeDisplay = message.fileSize?.let { 
-                                if (it > 1024 * 1024) "${it / (1024 * 1024)} MB" else "${it / 1024} KB" 
+                                if (it > 1024 * 1024) "%.1f MB".format(it.toFloat() / (1024 * 1024))
+                                else "${it / 1024} KB" 
                             } ?: "Size Unknown"
                             Text(text = sizeDisplay, color = Color.Gray, fontSize = 10.sp)
                         }

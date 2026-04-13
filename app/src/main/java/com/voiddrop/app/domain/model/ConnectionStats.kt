@@ -1,11 +1,11 @@
 package com.voiddrop.app.domain.model
 
-import org.webrtc.PeerConnection
-
+/**
+ * Connection statistics for a peer (P2P engine agnostic).
+ */
 data class ConnectionStats(
     val peerId: String,
-    val connectionState: PeerConnection.PeerConnectionState,
-    val iceConnectionState: PeerConnection.IceConnectionState,
+    val connectionState: String, // e.g. "CONNECTED", "DISCONNECTED"
     val bytesReceived: Long,
     val bytesSent: Long,
     val packetsReceived: Long,

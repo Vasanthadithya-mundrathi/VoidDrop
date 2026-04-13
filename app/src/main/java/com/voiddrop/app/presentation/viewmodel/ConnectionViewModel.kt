@@ -69,19 +69,24 @@ class ConnectionViewModel @Inject constructor(
              return
         }
         
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.voiddrop.app.util.AppLogger.d("ConnectionVM", "connectToPeer called with code=$code, alias=$alias")
             _uiState.update { it.copy(isLoading = true) }
             repository.validateQRCode(code)
                 .onSuccess { pairingCode ->
+                    com.voiddrop.app.util.AppLogger.d("ConnectionVM", "Code validated, proceeding to connectToPeer")
                     repository.connectToPeer(pairingCode, alias)
                         .onSuccess {
+                            com.voiddrop.app.util.AppLogger.d("ConnectionVM", "connectToPeer success")
                             _uiState.update { it.copy(isLoading = false) }
                         }
                         .onFailure { e ->
+                             com.voiddrop.app.util.AppLogger.e("ConnectionVM", "connectToPeer failure", e)
                              _uiState.update { it.copy(error = e.message, isLoading = false) }
                         }
                 }
                 .onFailure { e ->
+                    com.voiddrop.app.util.AppLogger.e("ConnectionVM", "validateQRCode failure", e)
                     _uiState.update { it.copy(error = e.message, isLoading = false) }
                 }
         }
